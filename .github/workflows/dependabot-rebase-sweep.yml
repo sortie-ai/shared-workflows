@@ -91,7 +91,7 @@ jobs:
             echo "=========================================="
 
             if ! (
-              if ! PR_DATA=$(gh pr view "$PR_NUMBER" --repo "$GH_REPO" --json statusCheckRollup,mergeable,mergeStateStatus,commits); then
+              if ! PR_DATA=$(gh pr view "$PR_NUMBER" --repo "$GH_REPO" --json statusCheckRollup,mergeable,mergeStateStatus); then
                 echo "::error::Failed to fetch PR #$PR_NUMBER data"
                 exit 1
               fi
@@ -149,13 +149,15 @@ jobs:
                 RECENT_REBASE_COMMENT=""
               else
                 RECENT_REBASE_COMMENT=$(echo "$COMMENTS_DATA" | jq -r \
-                  '.comments | map(select(.body | contains("@dependabot rebase"))) | last | .createdAt // empty')
+                  '.comments | map(select(.body | test("^\\s*@dependabot rebase\\s*$"))) | last | .createdAt // empty')
               fi
 
               # Dependabot refuses to rebase a PR that someone else pushed to, so
               # repeating the request on the same commit would only add comments
-              HEAD_COMMITTED_AT=$(echo "$PR_DATA" | jq -r '.commits | last | .committedDate // empty')
-              if [ "$CI_STATUS" = "FAILURE" ] && [[ "$RECENT_REBASE_COMMENT" > "$HEAD_COMMITTED_AT" ]]; then
+              # The first check start stands in for the push time: a commit can be
+              # older than the push that brought it
+              CI_STARTED_AT=$(echo "$PR_DATA" | jq -r '[.statusCheckRollup[]?.startedAt | select(. > "2000")] | min // empty')
+              if [ "$CI_STATUS" = "FAILURE" ] && [ -n "$CI_STARTED_AT" ] && [[ "$RECENT_REBASE_COMMENT" > "$CI_STARTED_AT" ]]; then
                 echo "Skipping - rebase already requested for the current commit of this failing PR"
                 exit 0
               fi
