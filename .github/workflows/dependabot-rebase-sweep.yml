@@ -1,7 +1,8 @@
 # Reusable workflow: Dependabot rebase sweep
 #
 # Periodically scans all open Dependabot PRs and requests a rebase
-# for any that have passed CI but are behind or conflicting with main.
+# for any that are behind or conflicting with the base branch once their
+# CI has finished, whether it passed or failed.
 #
 # Usage (caller):
 #   on:
@@ -90,7 +91,7 @@ jobs:
             echo "=========================================="
 
             if ! (
-              if ! PR_DATA=$(gh pr view "$PR_NUMBER" --repo "$GH_REPO" --json statusCheckRollup,mergeable,mergeStateStatus); then
+              if ! PR_DATA=$(gh pr view "$PR_NUMBER" --repo "$GH_REPO" --json statusCheckRollup,mergeable,mergeStateStatus,commits); then
                 echo "::error::Failed to fetch PR #$PR_NUMBER data"
                 exit 1
               fi
@@ -101,18 +102,19 @@ jobs:
               fi
 
               CI_STATUS=$(echo "$PR_DATA" | jq -r '
-                .statusCheckRollup
-                | if . == null or . == [] then "PENDING"
-                  elif all(.conclusion == "SUCCESS" or .conclusion == "NEUTRAL" or .conclusion == "SKIPPED") then "SUCCESS"
-                  elif any(.conclusion == "FAILURE" or .conclusion == "CANCELLED" or .conclusion == "TIMED_OUT") then "FAILURE"
-                  else "PENDING"
+                # Commit statuses (e.g. Netlify) report .state and have no .conclusion
+                [.statusCheckRollup[]? | .conclusion // .state]
+                | if . == [] or any(IN("", "PENDING", "EXPECTED")) then "PENDING"
+                  elif all(IN("SUCCESS", "NEUTRAL", "SKIPPED")) then "SUCCESS"
+                  else "FAILURE"
                   end
               ')
 
               echo "CI Status: $CI_STATUS"
 
-              if [ "$CI_STATUS" != "SUCCESS" ]; then
-                echo "Skipping PR #$PR_NUMBER - CI has not passed (status: $CI_STATUS)"
+              # A failed PR still needs a rebase: the fix may already be in the base branch
+              if [ "$CI_STATUS" = "PENDING" ]; then
+                echo "Skipping PR #$PR_NUMBER - CI has not finished"
                 exit 0
               fi
 
@@ -148,6 +150,14 @@ jobs:
               else
                 RECENT_REBASE_COMMENT=$(echo "$COMMENTS_DATA" | jq -r \
                   '.comments | map(select(.body | contains("@dependabot rebase"))) | last | .createdAt // empty')
+              fi
+
+              # Dependabot refuses to rebase a PR that someone else pushed to, so
+              # repeating the request on the same commit would only add comments
+              HEAD_COMMITTED_AT=$(echo "$PR_DATA" | jq -r '.commits | last | .committedDate // empty')
+              if [ "$CI_STATUS" = "FAILURE" ] && [[ "$RECENT_REBASE_COMMENT" > "$HEAD_COMMITTED_AT" ]]; then
+                echo "Skipping - rebase already requested for the current commit of this failing PR"
+                exit 0
               fi
 
               if [ -n "$RECENT_REBASE_COMMENT" ]; then

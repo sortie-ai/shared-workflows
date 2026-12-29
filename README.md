@@ -70,6 +70,8 @@ jobs:
       bot-token: ${{ secrets.CICDBOT_TOKEN }}
 ```
 
+The sweep requests a rebase for every Dependabot PR that is behind or conflicting with its base branch once its CI has finished. PRs with failed CI are included, because the fix may already be in the base branch; they get one request per head commit.
+
 ## Composite actions
 
 ### `dependabot-rebase`
