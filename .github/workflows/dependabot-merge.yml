@@ -99,6 +99,7 @@ jobs:
             }
             core.setOutput('number', pr.number);
             core.setOutput('url', pr.html_url);
+            core.setOutput('head-sha', run.head_sha);
 
             console.log(`Found PR #${pr.number}`);
 
@@ -133,9 +134,12 @@ jobs:
           GH_TOKEN: ${{ secrets.bot-token }}
           GH_REPO: ${{ github.repository }}
           PR_NUMBER: ${{ steps.pr.outputs.number }}
+          HEAD_SHA: ${{ steps.pr.outputs.head-sha }}
         run: |
           echo "Approving PR #$PR_NUMBER"
-          gh pr review "$PR_NUMBER" --repo "$GH_REPO" --approve --body "Auto-approved after CI passed"
+          # gh pr review approves the latest commit, which may be newer than the tested one
+          gh api "repos/$GH_REPO/pulls/$PR_NUMBER/reviews" --silent \
+            -f event=APPROVE -f commit_id="$HEAD_SHA" -f body="Auto-approved after CI passed"
 
       - name: Enable auto-merge
         if: steps.pr-check.outputs.action == 'approve'
